@@ -1,5 +1,4 @@
 import { config } from './config'
-import { supabase } from './supabase'
 
 interface ApiOptions extends RequestInit {
   authenticated?: boolean
@@ -7,12 +6,13 @@ interface ApiOptions extends RequestInit {
 
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const { authenticated = true, ...requestOptions } = options
-  const session = authenticated ? await supabase?.auth.getSession() : null
+  const accessToken = authenticated
+    ? sessionStorage.getItem('squadyatra_access_token') ?? ''
+    : ''
   const headers = new Headers(options.headers)
   headers.set('Content-Type', 'application/json')
   headers.set('X-Correlation-Id', crypto.randomUUID())
-  if (session?.data.session)
-    headers.set('Authorization', `Bearer ${session.data.session.access_token}`)
+  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), 15000)
   try {

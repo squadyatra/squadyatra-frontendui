@@ -1,136 +1,110 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import type { Session } from '@supabase/supabase-js'
 import type { Role } from '../../domain/models'
 import { api } from '../../lib/api'
-import { supabase } from '../../lib/supabase'
 
 interface Identity {
+  id: string
   name: string
   role: Role
+  email: string
   agencyId?: string
 }
+
 interface AuthState {
   identity: Identity | null
   loading: boolean
   signIn: (email: string, password: string) => Promise<void>
   signOut: () => Promise<void>
 }
-interface UserProfile {
-  supabaseUserId: string
-  email: string
+
+interface AuthSession {
+  accessToken: string
+  refreshToken: string
+  expiresIn: number
 }
 
-async function verifyAccount(session: Session): Promise<Identity> {
-  if (!session.user.email_confirmed_at) {
-    throw new Error('Confirm your email with Supabase before signing in.')
-  }
-  const profile = await api<UserProfile>('/api/users/me')
-  const email = session.user.email
-  if (!email || profile.supabaseUserId !== session.user.id || profile.email.toLowerCase() !== email.toLowerCase()) {
-    throw new Error('This Supabase identity is not linked to an active SquadYatra account.')
-  }
-  const claimed = session.user.app_metadata.role
-  const role: Role = claimed === 'admin' || claimed === 'agency' ? claimed : 'consumer'
-  return {
-    name: String(session.user.user_metadata.full_name ?? email.split('@')[0] ?? 'Traveler'),
-    role,
-    agencyId: session.user.app_metadata.agency_id,
+function decodeClaims(token: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+  } catch {
+    return null
   }
 }
 
 const AuthContext = createContext<AuthState | null>(null)
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<Identity | null>(null)
   const [loading, setLoading] = useState(true)
+
   useEffect(() => {
-    const client = supabase
-    if (!client) {
+    const token = sessionStorage.getItem('squadyatra_access_token')
+    if (!token) {
       setLoading(false)
       return
     }
-    let active = true
-    let sequence = 0
-    const applySession = async (session: Session | null) => {
-      const current = ++sequence
-      if (!session) {
-        if (active) {
-          setIdentity(null)
-          setLoading(false)
-        }
-        return
-      }
-      if (active) setLoading(true)
-      try {
-        const nextIdentity = await verifyAccount(session)
-        if (active && current === sequence) setIdentity(nextIdentity)
-      } catch {
-        if (active && current === sequence) {
-          setIdentity(null)
-          await client.auth.signOut()
-        }
-      } finally {
-        if (active && current === sequence) setLoading(false)
-      }
+    const claims = decodeClaims(token)
+    if (!claims || typeof claims.exp !== 'number' || claims.exp <= Date.now() / 1000) {
+      sessionStorage.removeItem('squadyatra_access_token')
+      sessionStorage.removeItem('squadyatra_refresh_token')
+      setLoading(false)
+      return
     }
-    const {
-      data: { subscription },
-    } = client.auth.onAuthStateChange((_event, session) => {
-      window.setTimeout(() => void applySession(session), 0)
-    })
-    return () => {
-      active = false
-      sequence += 1
-      subscription.unsubscribe()
-    }
+    api<{ id: string; email: string; fullName: string }>('/api/users/me')
+      .then((profile) => {
+        const roleName = String(claims.user_role ?? 'CONSUMER').toLowerCase()
+        const role: Role = roleName === 'admin' || roleName === 'agency' ? roleName : 'consumer'
+        setIdentity({ id: profile.id, name: profile.fullName, email: profile.email, role })
+      })
+      .catch(() => {
+        sessionStorage.removeItem('squadyatra_access_token')
+        sessionStorage.removeItem('squadyatra_refresh_token')
+        setIdentity(null)
+      })
+      .finally(() => setLoading(false))
   }, [])
+
+  async function signIn(email: string, password: string) {
+    setLoading(true)
+    try {
+      const session = await api<AuthSession>('/api/auth/login', {
+        method: 'POST',
+        authenticated: false,
+        body: JSON.stringify({ email, password }),
+      })
+      sessionStorage.setItem('squadyatra_access_token', session.accessToken)
+      sessionStorage.setItem('squadyatra_refresh_token', session.refreshToken)
+      const claims = decodeClaims(session.accessToken)
+      const profile = await api<{ id: string; email: string; fullName: string }>('/api/users/me')
+      const roleName = String(claims?.user_role ?? 'CONSUMER').toLowerCase()
+      const role: Role = roleName === 'admin' || roleName === 'agency' ? roleName : 'consumer'
+      setIdentity({ id: profile.id, name: profile.fullName, email: profile.email, role })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function signOut() {
+    const refreshToken = sessionStorage.getItem('squadyatra_refresh_token')
+    if (refreshToken) {
+      await api('/api/auth/logout', {
+        method: 'POST',
+        authenticated: false,
+        body: JSON.stringify({ refreshToken }),
+      }).catch(() => undefined)
+    }
+    sessionStorage.removeItem('squadyatra_access_token')
+    sessionStorage.removeItem('squadyatra_refresh_token')
+    setIdentity(null)
+  }
+
   return (
-    <AuthContext.Provider
-      value={{
-        identity,
-        loading,
-        signIn: async (email, password) => {
-          if (!supabase) throw new Error('Supabase is not configured. Please contact support.')
-          setIdentity(null)
-          setLoading(true)
-          try {
-            const tokens = await api<{ accessToken: string; refreshToken: string }>('/api/users/login', {
-              method: 'POST',
-              authenticated: false,
-              body: JSON.stringify({ email, password }),
-            })
-            const { error: setSessionError } = await supabase.auth.setSession({
-              access_token: tokens.accessToken,
-              refresh_token: tokens.refreshToken,
-            })
-            if (setSessionError) throw setSessionError
-            const { data, error: sessionError } = await supabase.auth.getSession()
-            const session = data.session
-            if (
-              sessionError || !session || session.access_token !== tokens.accessToken
-              || session.refresh_token !== tokens.refreshToken || !session.user.email_confirmed_at
-            ) {
-              throw new Error('Could not confirm the saved browser session. Please sign in again.')
-            }
-            const nextIdentity = await verifyAccount(session)
-            setIdentity(nextIdentity)
-          } catch (error) {
-            await supabase.auth.signOut()
-            setIdentity(null)
-            throw error
-          } finally {
-            setLoading(false)
-          }
-        },
-        signOut: async () => {
-          await supabase?.auth.signOut()
-          setIdentity(null)
-        },
-      }}
-    >
+    <AuthContext.Provider value={{ identity, loading, signIn, signOut }}>
       {children}
     </AuthContext.Provider>
   )
 }
+
 export function useAuth() {
   const value = useContext(AuthContext)
   if (!value) throw new Error('AuthProvider is missing')

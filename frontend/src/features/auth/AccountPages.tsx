@@ -1,159 +1,68 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, LogOut, Mail, Mountain, ShieldCheck } from 'lucide-react'
-import { useQueryClient } from '@tanstack/react-query'
+import { ArrowRight, Mountain } from 'lucide-react'
 import { useAuth } from './AuthProvider'
 import { api } from '../../lib/api'
-import { isSupabaseRecoveryCallback, supabase } from '../../lib/supabase'
-import { config } from '../../lib/config'
 
 function AuthPage({ signup = false }: { signup?: boolean }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
-  const { signIn, identity, loading: authLoading } = useAuth()
+  const { signIn, identity, loading } = useAuth()
   const navigate = useNavigate()
+
   useEffect(() => {
-    if (!signup && !authLoading && identity) navigate('/', { replace: true })
-  }, [signup, authLoading, identity, navigate])
+    if (!signup && !loading && identity) navigate('/', { replace: true })
+  }, [signup, loading, identity, navigate])
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    if (!supabase) {
-      setError(
-        'Supabase is not configured. Add the public Supabase URL and publishable key to your environment.',
-      )
-      return
-    }
     setPending(true)
     setError('')
     setNotice('')
+    const form = new FormData(event.currentTarget)
     try {
-      const email = String(form.get('email'))
+      const email = String(form.get('email')).trim()
       const password = String(form.get('password'))
       if (signup) {
-        const result = await api<{ message: string }>('/api/users', {
+        await api<{ id: string; message: string }>('/api/auth/register', {
           method: 'POST',
           authenticated: false,
           body: JSON.stringify({
-            fullName: String(form.get('name')),
+            fullName: String(form.get('name')).trim(),
             email,
-            phoneNumber: String(form.get('phoneNumber')),
+            phone: String(form.get('phoneNumber')).trim(),
             password,
           }),
         })
-        setNotice(result.message)
+        setNotice('Account created. Check email, then sign in.')
         return
       }
       await signIn(email, password)
       navigate('/', { replace: true })
     } catch (failure) {
-      setError(
-        failure instanceof Error && !signup && failure.message === 'Invalid email or password'
-          ? "Email or password not recognized. Please register if you don't have an account, or check your details."
-          : failure instanceof Error
-          ? failure.message
-          : `Could not ${signup ? 'create your account' : 'sign in'}. Please try again.`,
-      )
+      setError(failure instanceof Error ? failure.message : 'Authentication request failed.')
     } finally {
       setPending(false)
     }
   }
-  async function continueWithGoogle() {
-    if (!supabase) {
-      setError('Supabase is not configured. Add the public Supabase URL and publishable key to your environment.')
-      return
-    }
-    setPending(true)
-    setError('')
-    try {
-      const { data, error: oauthError } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: { redirectTo: window.location.origin, skipBrowserRedirect: true },
-      })
-      if (oauthError) throw oauthError
-      if (!data.url) throw new Error('Could not start Google sign-in.')
-      window.location.assign(`${config.gatewayUrl}/api/users/oauth?url=${encodeURIComponent(data.url)}`)
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Google sign-in failed. Please try again.')
-      setPending(false)
-    }
-  }
+
   return (
     <main className="login-page">
-      <div className="login-brand">
-        <Mountain size={30} />
-        SquadYatra
-      </div>
+      <div className="login-brand"><Mountain size={30} />SquadYatra</div>
       <form className="login-form form-stack" onSubmit={submit}>
         <p className="eyebrow">YOUR NEXT CHAPTER STARTS HERE</p>
         <h1>{signup ? 'Find your people out there.' : 'Welcome back, wanderer.'}</h1>
-        <p className="muted">
-          {signup
-            ? 'Create an account and start planning your next journey.'
-            : 'A good trip. A great squad. A little closer.'}
-        </p>
-        {supabase && (
-          <>
-            <button className="button outline auth-google" type="button" disabled={pending} onClick={continueWithGoogle}>
-              <Mail size={17} />
-              Continue with Google
-            </button>
-            <div className="auth-divider"><span>or continue with email</span></div>
-          </>
-        )}
-        {signup && (
-          <label>
-            Full name
-            <input name="name" type="text" autoComplete="name" required placeholder="Your name" />
-          </label>
-        )}
-        {signup && (
-          <label>
-            Phone number
-            <input
-              name="phoneNumber"
-              type="tel"
-              autoComplete="tel"
-              pattern="\+[1-9][0-9]{6,14}"
-              required
-              placeholder="+919876543210"
-            />
-          </label>
-        )}
-        <label>
-          Email address
-          <input name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
-        </label>
-        <label>
-          Password
-          <input
-            name="password"
-            type="password"
-            autoComplete={signup ? 'new-password' : 'current-password'}
-            minLength={signup ? 12 : undefined}
-            maxLength={128}
-            required
-          />
-        </label>
-        {!signup && (
-          <Link className="auth-forgot" to="/forgot-password">
-            Forgot password?
-          </Link>
-        )}
-        {notice && (
-          <p className="auth-notice" role="status">
-            {notice}
-          </p>
-        )}
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        <p className="muted">{signup ? 'Create a SquadYatra account.' : 'Sign in to continue.'}</p>
+        {signup && <label>Full name<input name="name" required minLength={2} placeholder="Your name" /></label>}
+        {signup && <label>Phone number<input name="phoneNumber" type="tel" pattern="\+[1-9][0-9]{6,14}" required placeholder="+919876543210" /></label>}
+        <label>Email address<input name="email" type="email" required placeholder="you@example.com" /></label>
+        <label>Password<input name="password" type="password" required minLength={signup ? 12 : 1} maxLength={128} /></label>
+        {!signup && <Link className="auth-forgot" to="/forgot-password">Forgot password?</Link>}
+        {notice && <p className="auth-notice" role="status">{notice}</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
         <button className="button primary" disabled={pending}>
-          {pending ? (signup ? 'Creating account...' : 'Signing in...') : signup ? 'Create account' : 'Sign in'}
-          <ArrowRight size={17} />
+          {pending ? 'Please wait...' : signup ? 'Create account' : 'Sign in'} <ArrowRight size={17} />
         </button>
         <p className="muted auth-switch">
           {signup ? 'Already have an account? ' : 'New to SquadYatra? '}
@@ -163,219 +72,101 @@ function AuthPage({ signup = false }: { signup?: boolean }) {
     </main>
   )
 }
-export function LoginPage() {
-  return <AuthPage />
-}
-export function SignupPage() {
-  return <AuthPage signup />
-}
+
+export function LoginPage() { return <AuthPage /> }
+export function SignupPage() { return <AuthPage signup /> }
+
 export function ForgotPasswordPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [pending, setPending] = useState(false)
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!supabase) {
-      setError('Password recovery requires Supabase to be configured.')
-      return
-    }
-    setPending(true)
-    setError('')
-    setNotice('')
+    const form = new FormData(event.currentTarget)
     try {
-      const form = new FormData(event.currentTarget)
-      await api('/api/users/password-reset', {
+      await api('/api/auth/password-reset/request', {
         method: 'POST',
         authenticated: false,
-        body: JSON.stringify({ email: String(form.get('email')) }),
+        body: JSON.stringify({ email: String(form.get('email')).trim() }),
       })
-      setNotice('If an account exists for that email, password reset instructions have been sent.')
+      setNotice('If eligible, password reset instructions will be sent.')
+      setError('')
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not request a password reset.')
-    } finally {
-      setPending(false)
+      setError(failure instanceof Error ? failure.message : 'Recovery request failed.')
     }
   }
-
   return (
     <main className="login-page">
-      <div className="login-brand">
-        <Mountain size={30} />
-        SquadYatra
-      </div>
+      <div className="login-brand"><Mountain size={30} />SquadYatra</div>
       <form className="login-form form-stack" onSubmit={submit}>
-        <p className="eyebrow">ACCOUNT RECOVERY</p>
-        <h1>Reset your password.</h1>
-        <p className="muted">Enter the email address associated with your account.</p>
-        <label>
-          Email address
-          <input name="email" type="email" autoComplete="email" required placeholder="you@example.com" />
-        </label>
+        <p className="eyebrow">ACCOUNT RECOVERY</p><h1>Reset your password.</h1>
+        <label>Email address<input name="email" type="email" required /></label>
         {notice && <p className="auth-notice" role="status">{notice}</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
-        <button className="button primary" disabled={pending}>
-          {pending ? 'Sending...' : 'Send reset link'}
-          <ArrowRight size={17} />
-        </button>
-        <p className="muted auth-switch">
-          <Link to="/login">Back to sign in</Link>
-        </p>
+        <button className="button primary">Send reset link</button>
+        <p className="muted auth-switch"><Link to="/login">Back to sign in</Link></p>
       </form>
     </main>
   )
 }
+
 export function ResetPasswordPage() {
-  const [checking, setChecking] = useState(true)
-  const [sessionReady, setSessionReady] = useState(false)
   const [error, setError] = useState('')
-  const [pending, setPending] = useState(false)
+  const [notice, setNotice] = useState('')
   const navigate = useNavigate()
-
-  useEffect(() => {
-    if (!supabase) {
-      setError('Password recovery requires Supabase to be configured.')
-      setChecking(false)
-      return
-    }
-    let active = true
-    let recoveryDetected = false
-    const params = new URLSearchParams(window.location.search)
-    const hashParams = new URLSearchParams(window.location.hash.slice(1))
-    const callbackError =
-      params.get('error_description') ??
-      hashParams.get('error_description') ??
-      params.get('error') ??
-      hashParams.get('error')
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (!active) return
-      if (
-        session &&
-        (event === 'PASSWORD_RECOVERY' ||
-          (event === 'INITIAL_SESSION' && isSupabaseRecoveryCallback))
-      ) {
-        recoveryDetected = true
-        setSessionReady(true)
-        setError('')
-        setChecking(false)
-      } else if (event === 'INITIAL_SESSION' && !recoveryDetected) {
-        setError(
-          callbackError
-            ? callbackError
-            : 'No recovery session was received. The reset link may have expired; verify the redirect URL is allowed in Supabase Auth settings, then request a new link.',
-        )
-        setChecking(false)
-      }
-    })
-    return () => {
-      active = false
-      subscription.unsubscribe()
-    }
-  }, [])
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!supabase || !sessionReady) return
     const form = new FormData(event.currentTarget)
-    const password = String(form.get('password'))
-    if (password !== String(form.get('confirmPassword'))) {
-      setError('The passwords do not match.')
-      return
-    }
-    setPending(true)
-    setError('')
+    const token = new URLSearchParams(window.location.search).get('token')
+    if (!token) { setError('A valid reset token is required.'); return }
     try {
-      await api('/api/users/password-reset', {
-        method: 'PUT',
-        body: JSON.stringify({ password }),
+      await api('/api/auth/password-reset/confirm', {
+        method: 'POST',
+        authenticated: false,
+        body: JSON.stringify({ token, newPassword: String(form.get('password')) }),
       })
-      navigate('/', { replace: true })
+      setNotice('Password updated. You can sign in.')
+      setError('')
+      window.setTimeout(() => navigate('/login', { replace: true }), 1200)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not update your password.')
-    } finally {
-      setPending(false)
+      setError(failure instanceof Error ? failure.message : 'Password reset failed.')
     }
-  }
 
+  }
   return (
     <main className="login-page">
-      <div className="login-brand">
-        <Mountain size={30} />
-        SquadYatra
-      </div>
+      <div className="login-brand"><Mountain size={30} />SquadYatra</div>
       <form className="login-form form-stack" onSubmit={submit}>
-        <p className="eyebrow">ACCOUNT RECOVERY</p>
-        <h1>Choose a new password.</h1>
-        <p className="muted">Set a new password to secure your account.</p>
-        {checking && <p className="muted" role="status">Checking your reset link...</p>}
-        {sessionReady && (
-          <>
-            <label>
-              New password
-              <input name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required />
-            </label>
-            <label>
-              Confirm new password
-              <input name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={128} required />
-            </label>
-            <button className="button primary" disabled={pending}>
-              {pending ? 'Updating password...' : 'Update password'}
-              <ArrowRight size={17} />
-            </button>
-          </>
-        )}
+        <p className="eyebrow">NEW PASSWORD</p><h1>Choose a strong password.</h1>
+        <label>New password<input name="password" type="password" minLength={12} maxLength={128} required /></label>
+        {notice && <p className="auth-notice" role="status">{notice}</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
-        {!sessionReady && !checking && (
-          <p className="muted auth-switch">
-            <Link to="/forgot-password">Request another reset link</Link>
-          </p>
-        )}
+        <button className="button primary">Update password</button>
       </form>
     </main>
   )
 }
+
 export function ProfilePage() {
   const { identity, signOut } = useAuth()
-  const client = useQueryClient()
   const navigate = useNavigate()
+  async function logout() {
+    await signOut()
+    navigate('/login', { replace: true })
+  }
   return (
-    <div className="page">
+    <main className="page">
       <div className="page-heading">
         <div>
-          <p className="eyebrow">THE PERSON BEHIND THE PLANS</p>
-          <h1>Your travel corner.</h1>
-          <p>Account details and the privacy that travels with you.</p>
+          <p className="eyebrow">YOUR ACCOUNT</p>
+          <h1>{identity?.name ?? 'SquadYatra traveler'}</h1>
+          <p>{identity?.email}</p>
         </div>
       </div>
-      <section className="account-section">
-        <span className="profile-avatar large">{identity?.name.slice(0, 1).toUpperCase()}</span>
-        <h2>{identity?.name}</h2>
-        <p className="pill">{identity?.role}</p>
-        <div className="info-note">
-          <ShieldCheck size={21} />
-          <span>
-            Discovery is off unless you opt in on a specific departure. Your contact details,
-            identity documents, and payment information are not visible to squads.
-          </span>
-        </div>
-        <Link className="button outline" to="/squads">
-          <ArrowLeft size={16} />
-          Back to my squads
-        </Link>
-        <button
-          className="button outline"
-          onClick={async () => {
-            await signOut()
-            client.clear()
-            navigate('/login')
-          }}
-        >
-          <LogOut size={16} />
-          Sign out
-        </button>
+      <section className="management-section">
+        <h2>Account details</h2>
+        <p className="muted">Role: {identity?.role ?? 'consumer'}</p>
+        <button className="button outline" onClick={() => void logout()}>Sign out</button>
       </section>
-    </div>
+    </main>
   )
 }
