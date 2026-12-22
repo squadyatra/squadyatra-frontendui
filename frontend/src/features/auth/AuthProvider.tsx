@@ -70,7 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const session = await api<AuthSession>('/api/auth/login', {
         method: 'POST',
         authenticated: false,
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, requestedRole: 'CONSUMER' }),
       })
       sessionStorage.setItem('squadyatra_access_token', session.accessToken)
       sessionStorage.setItem('squadyatra_refresh_token', session.refreshToken)
